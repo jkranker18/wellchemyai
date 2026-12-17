@@ -1,0 +1,211 @@
+# Anchored facts for git2docs: exact strings the docs must reproduce that no
+# extractor derives. `match` is the identity, `src` line numbers are hints.
+# A fact whose match disappears from its file is dropped at generation time.
+
+# Pointers only. These surfaces are extracted from code; do not copy them here.
+authority:
+  http_routes: backend/app.py
+  database_schema: backend/models.py
+  frontend_dependencies_and_scripts: frontend/package.json
+  meal_inventory: backend/data/inventory.json
+
+facts:
+  backend_runtime:
+    - name: server_entry_point
+      value: backend/app.py
+      src: backend/app.py:4
+      match: from agents import PrimaryAssistant
+      note: >-
+        This Flask app is the one that loads the agents. The root app.py (line 28)
+        is a separate plain OpenAI chat server with a different response shape.
+    - name: framework
+      value: Flask
+      src: backend/app.py:9
+      match: app = Flask(__name__)
+      note: The backend is not FastAPI, so there is no uvicorn command and no generated /docs page.
+    - name: api_port
+      value: "5000"
+      src: backend/app.py:39
+      match: app.run(debug=True, port=5000)
+      note: Running the file directly starts Flask in debug mode on this port, not 8000.
+    - name: cors_allowed_origin
+      value: http://localhost:3000
+      src: backend/app.py:12
+      match: '"origins": ["http://localhost:3000"]'
+      note: The only allowed origin. A frontend served from another origin or port is blocked by CORS.
+    - name: undeclared_dependency_sqlalchemy
+      value: sqlalchemy
+      src: backend/db_connection.py:1
+      match: from sqlalchemy import create_engine
+      note: >-
+        Required at import time but not listed in backend/requirements.txt, so it
+        must be installed separately.
+    - name: undeclared_dependency_alembic
+      value: alembic
+      src: backend/migrations/env.py:6
+      match: from alembic import context
+      note: Required to run migrations but not listed in backend/requirements.txt.
+
+  environment:
+    - name: openai_api_key
+      value: OPENAI_API_KEY
+      src: backend/agents/base_agent.py:17
+      match: api_key = os.getenv('OPENAI_API_KEY')
+      note: The only required variable. The backend raises ValueError at startup without it (line 19).
+    - name: use_openai_default
+      value: USE_OPENAI defaults to true
+      src: backend/agents/primary_assistant.py:171
+      match: os.getenv("USE_OPENAI", "true")
+      note: >-
+        Any value other than "true" disables only the general chat fallback. The
+        assessment agents still call OpenAI.
+    - name: dotenv_location
+      value: backend/.env
+      src: backend/agents/base_agent.py:10
+      match: env_path = Path(__file__).parent.parent / '.env'
+      note: Loaded with override=True (line 11), so it wins over variables already set in the shell.
+
+  database:
+    - name: sqlite_file
+      value: backend/wellchemy.db
+      src: backend/db_connection.py:10
+      match: os.path.join(BASE_DIR, 'wellchemy.db')
+      note: The path is hard-coded. No DATABASE_URL variable is read.
+    - name: migration_url
+      value: sqlite:///wellchemy.db
+      src: backend/alembic.ini:87
+      match: sqlalchemy.url = sqlite:///wellchemy.db
+      note: Relative to the working directory, so Alembic must run from backend/ to reach the app's database.
+    - name: migration_directory
+      value: backend/migrations
+      src: backend/alembic.ini:8
+      match: script_location = %(here)s/migrations
+      note: backend/migrations_fresh is not referenced by alembic.ini.
+
+  frontend:
+    - name: api_base_url
+      value: http://localhost:5000
+      src: frontend/src/services/api.ts:3
+      match: const API_BASE_URL = 'http://localhost:5000'
+      note: Hard-coded. No environment variable overrides it.
+    - name: undeclared_dependency_axios
+      value: axios
+      src: frontend/src/services/api.ts:1
+      match: import axios from 'axios'
+      note: Imported but not listed in frontend/package.json, so npm install does not add it.
+    - name: user_id_storage_key
+      value: user_id
+      src: frontend/src/app/page.tsx:18
+      match: localStorage.getItem("user_id") || "default"
+      note: The localStorage key that identifies a returning user. "default" is sent when it is unset.
+
+  chat_api:
+    - name: agent_endpoint
+      value: POST /chat
+      src: backend/app.py:20
+      match: "@app.route('/chat', methods=['POST'])"
+      note: >-
+        The single entry point for every agent. The /user and /dietary calls in
+        frontend/src/services/api.ts (lines 24 and 32) have no backend route.
+    - name: missing_message_error
+      value: No message provided
+      src: backend/app.py:26
+      match: "return jsonify({'error': 'No message provided'}), 400"
+      note: >-
+        Agent failures differ. They return HTTP 200 with "success" false and the
+        reason in data.error (backend/app.py:29, primary_assistant.py:240-242).
+    - name: welcome_trigger
+      value: start
+      src: backend/agents/primary_assistant.py:100
+      match: 'user_message.strip().lower() in {"start", ""}'
+      note: Sending "start" or an empty message returns the welcome text.
+    - name: prescription_trigger
+      value: prescription
+      src: backend/agents/primary_assistant.py:70
+      match: if "prescription" in user_message.lower()
+      note: Any message containing this word generates orders immediately, even in the middle of an assessment.
+
+  agents:
+    - name: active_diet_agent
+      value: backend/agents/conversational_dietary_assessment_agent.py
+      src: backend/agents/primary_assistant.py:3
+      match: from .conversational_dietary_assessment_agent import ConversationalDietaryAssessmentAgent
+      note: >-
+        dietary_assessment_agent.py defines a class with the same name but
+        different questions and scoring. /chat does not use it.
+    - name: active_eligibility_agent
+      value: backend/agents/conversational_eligibility_agent.py
+      src: backend/agents/primary_assistant.py:5
+      match: from .conversational_eligibility_agent import ConversationalEligibilityAgent
+      note: The older eligibility_agent.py is not imported anywhere.
+    - name: chat_model
+      value: gpt-4
+      src: backend/agents/primary_assistant.py:205
+      match: model="gpt-4"
+      note: >-
+        The gpt-3.5-turbo default in base_agent.py:26 is used only by
+        get_completion (line 65), which nothing calls.
+
+  diet_assessment:
+    - name: numeric_answer_range
+      value: 0-7
+      src: backend/agents/conversational_dietary_assessment_agent.py:160
+      match: return max(0, min(7, number))
+      note: Times per week. Numbers outside the range are clamped, and unrecognised text scores 3 (line 162).
+    - name: high_risk_threshold
+      value: High Risk below 50
+      src: backend/agents/conversational_dietary_assessment_agent.py:271
+      match: "if avg_score < 50:"
+      note: Compared with the average of the plant food and water/herbal beverage scores (line 269).
+    - name: moderate_risk_threshold
+      value: Moderate Risk from 50 to below 75
+      src: backend/agents/conversational_dietary_assessment_agent.py:273
+      match: "elif avg_score < 75:"
+      note: An average of 75 or more is Low Risk (line 276).
+
+  eligibility:
+    - name: abc_insurer_answer
+      value: abc
+      src: backend/agents/conversational_eligibility_agent.py:22
+      match: '"abc": ['
+      note: The whole answer must equal this, ignoring case (lines 117-118), to get the ABC questions.
+    - name: florida_blue_insurer_answer
+      value: florida blue
+      src: backend/agents/conversational_eligibility_agent.py:26
+      match: '"florida blue": ['
+      note: The whole answer must equal this, ignoring case (lines 117-118), to get the Florida Blue questions.
+
+  prescriptions:
+    - name: sample_input
+      value: Chat prescriptions use hard-coded sample assessments, not the user's answers
+      src: backend/agents/primary_assistant.py:77
+      match: '"chronic_conditions": ["Hypertension"]'
+      note: >-
+        The sample is vegetarian with a shellfish restriction (lines 73-79).
+        Completed assessments do not affect the orders.
+    - name: florida_blue_program_id
+      value: florida_blue_ss
+      src: backend/data/programs.json:3
+      match: '"id": "florida_blue_ss"'
+    - name: abc_program_id
+      value: abc_ss
+      src: backend/data/programs.json:12
+      match: '"id": "abc_ss"'
+    - name: meals_per_delivery
+      value: 14 meals per delivery
+      src: backend/data/programs.json:7
+      match: '"quantity_per_delivery": 14'
+      near: '"id": "florida_blue_ss"'
+      note: The ABC program has the same value (line 16).
+    - name: delivery_interval
+      value: every 7 days
+      src: backend/data/programs.json:8
+      match: '"frequency_days": 7'
+      near: '"id": "florida_blue_ss"'
+      note: The ABC program has the same value (line 17).
+    - name: program_length
+      value: 8 weeks
+      src: backend/data/programs.json:9
+      match: '"duration_weeks": 8'
+      near: '"id": "florida_blue_ss"'
+      note: The ABC program has the same value (line 18).
